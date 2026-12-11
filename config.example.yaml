@@ -1,0 +1,36 @@
+# Sentinel AI Gateway — /etc/sentinel/ai-gateway.yaml
+host: 127.0.0.1          # from the network (other than loopback) only with api_keys
+port: 5057
+api_keys: []             # clients send Authorization: Bearer <key>
+
+backends:
+  # Order = fallback: when the first one does not answer, the next is tried.
+  - name: hailo
+    type: ollama
+    url: http://localhost:8000/v1
+    model: qwen2.5-coder:1.5b
+    max_concurrency: 1           # the NPU card handles one request
+    timeout: 300
+    no_response_format: true     # hailo-ollama ignores response_format
+    no_stream: true              # and cannot stream on /v1 (the answer comes in one piece)
+  - name: cpu
+    type: ollama
+    url: http://localhost:11434/v1
+    model: llama3.2
+    max_concurrency: 2
+    embeddings: true             # nomic-embed-text for the knowledge base
+  # - name: external
+  #   type: openai
+  #   url: https://llm.example.com/v1
+  #   model: qwen3-32b
+  #   api_key: "<key>"
+  #   extra_body: {chat_template_kwargs: {enable_thinking: false}}
+
+# Optional order per kind of request (otherwise the order of backends):
+# routes:
+#   chat: [hailo, cpu]            # interactive chat (streamed)
+#   batch: [cpu, hailo]           # batch jobs (X-Priority: batch)
+#   embeddings: [cpu]
+
+fail_threshold: 3        # failures in a row before a backend is taken out
+cooldown_seconds: 60     # for how long

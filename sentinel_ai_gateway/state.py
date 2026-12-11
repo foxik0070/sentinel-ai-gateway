@@ -1,0 +1,120 @@
+"""Priority queue, backend state (temporary removal after failures) and metrics."""
+import asyncio
+import heapq
+import itertools
+import time
+
+
+class PriorityGate:
+    """Limits concurrent requests to a backend, with priority: interactive chat
+    (priority 0) overtakes batch jobs (1). FIFO within a priority."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.running = 0
+        self._waiting = []
+        self._seq = itertools.count()
+
+    @property
+    def queued(self) -> int:
+        return len(self._waiting)
+
+    async def enter(self, priority: int):
+        if self.running < self.limit and not self._waiting:
+            self.running += 1
+            return
+        fut = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._waiting, (priority, next(self._seq), fut))
+        try:
+            await fut
+        except asyncio.CancelledError:
+            # Cancelled request (the client left): if it already got the slot, give it back.
+            if fut.done() and not fut.cancelled():
+                self.leave()
+            else:
+                self._waiting = [x for x in self._waiting if x[2] is not fut]
+                heapq.heapify(self._waiting)
+            raise
+
+    def leave(self):
+        while self._waiting:
+            _, _, fut = heapq.heappop(self._waiting)
+            if not fut.done():
+                fut.set_result(None)   # the slot passes straight to the next one
+                return
+        self.running = max(0, self.running - 1)
+
+
+class BackendState:
+    def __init__(self, backend, fail_threshold: int, cooldown: int):
+        self.b = backend
+        self.gate = PriorityGate(backend.max_concurrency)
+        self.fail_threshold = fail_threshold
+        self.cooldown = cooldown
+        self.failures_in_row = 0
+        self.out_until = 0.0
+        self.last_error = ""
+        # metrics
+        self.requests = {"ok": 0, "error": 0}
+        self.latency_sum = 0.0
+        self.latency_count = 0
+        self.tokens = {"prompt": 0, "completion": 0}
+
+    @property
+    def available(self) -> bool:
+        return time.time() >= self.out_until
+
+    def success(self, latency: float, usage: dict = None):
+        self.failures_in_row = 0
+        self.out_until = 0.0
+        self.requests["ok"] += 1
+        self.latency_sum += latency
+        self.latency_count += 1
+        for api_key, k in (("prompt_tokens", "prompt"), ("completion_tokens", "completion")):
+            try:
+                self.tokens[k] += int((usage or {}).get(api_key) or 0)
+            except (TypeError, ValueError):
+                pass
+
+    def failure(self, error: str):
+        self.failures_in_row += 1
+        self.requests["error"] += 1
+        self.last_error = error[:300]
+        if self.failures_in_row >= self.fail_threshold:
+            self.out_until = time.time() + self.cooldown
+
+    def summary(self) -> dict:
+        return {
+            "name": self.b.name, "type": self.b.type, "model": self.b.model,
+            "available": self.available,
+            "unavailable_for_s": max(0, round(self.out_until - time.time())),
+            "running": self.gate.running, "queued": self.gate.queued,
+            "max_concurrency": self.b.max_concurrency,
+            "requests": dict(self.requests),
+            "avg_latency_s": round(self.latency_sum / self.latency_count, 3) if self.latency_count else None,
+            "tokens": dict(self.tokens),
+            "last_error": self.last_error,
+        }
+
+
+def prometheus(states: list) -> str:
+    lines = [
+        "# HELP sentinel_ai_gateway_requests_total Requests per backend and result",
+        "# TYPE sentinel_ai_gateway_requests_total counter",
+    ]
+    for s in states:
+        for v, n in s.requests.items():
+            lines.append(f'sentinel_ai_gateway_requests_total{{backend="{s.b.name}",result="{v}"}} {n}')
+    lines += ["# TYPE sentinel_ai_gateway_latency_seconds summary"]
+    for s in states:
+        lines.append(f'sentinel_ai_gateway_latency_seconds_sum{{backend="{s.b.name}"}} {s.latency_sum:.3f}')
+        lines.append(f'sentinel_ai_gateway_latency_seconds_count{{backend="{s.b.name}"}} {s.latency_count}')
+    lines += ["# TYPE sentinel_ai_gateway_tokens_total counter"]
+    for s in states:
+        for k, n in s.tokens.items():
+            lines.append(f'sentinel_ai_gateway_tokens_total{{backend="{s.b.name}",kind="{k}"}} {n}')
+    lines += ["# TYPE sentinel_ai_gateway_queue gauge", "# TYPE sentinel_ai_gateway_backend_up gauge"]
+    for s in states:
+        lines.append(f'sentinel_ai_gateway_queue{{backend="{s.b.name}"}} {s.gate.queued}')
+        lines.append(f'sentinel_ai_gateway_backend_up{{backend="{s.b.name}"}} {1 if s.available else 0}')
+    return "\n".join(lines) + "\n"
