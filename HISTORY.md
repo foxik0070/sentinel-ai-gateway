@@ -1,0 +1,56 @@
+# Change history
+
+## 2026.12.012
+
+- **Systemd unit (package):** `Nice=5`, `CPUWeight=50`, `IOWeight=50`, `MemoryHigh=25%`, `MemoryMax=40%`, `TasksMax=256`, `CPUQuota=100%`.
+
+## 2026.12.011
+
+- **Runs as a throwaway user** (`DynamicUser`); the config stays `root:root 0600` and is handed over as a credential. `systemd-analyze security` 1.9 → 1.5. Needs systemd 247 or newer.
+
+## 2026.12.010
+
+- **Stronger systemd unit** (`systemd-analyze security` 7.3 → 1.9): no capabilities, only network and Unix sockets, no namespaces, the `@system-service` syscall set without `@privileged` and `@resources`, hidden `/proc` of other processes, private IPC.
+
+## 2026.12.009
+
+- **Request body limit also for chunked bodies**: the body is read in pieces and refused with 413 at `max_body_bytes`, instead of being read whole first.
+- **Short keys refused on a network address**: an API key shorter than 16 characters is a configuration error when the gateway listens on anything but loopback.
+
+## 2026.12.008
+
+- **Fixed:** a bearer token with a non-ASCII character (e.g. `Authorization: Bearer café`) ended as a 500 error because the key comparison raised `TypeError`; it is now a normal 401. Keys are compared as bytes, still in constant time.
+
+## 2026.12.007
+
+- **Generation limits:** `max_tokens_default` and `max_tokens_cap` per backend (also `max_completion_tokens`, also for streams). Without them a client that sends no limit lets a CPU model generate without end.
+- **Streamed answers are counted:** the gateway asks the backend for token usage and hides the extra chunk from clients that did not ask for it; a backend that rejects `stream_options` is asked again without them (`stream_usage: false` turns it off). `/status` and `/metrics` also show the time to the first token and the queue wait.
+- **Active probe:** every backend is asked `GET <url>/models` every `health_probe_seconds` (30): a dead backend leaves rotation before a request finds out, and a good answer ends its cooldown at once.
+- **Client names:** `api_keys` entries may be `{name, key}`; requests are counted per client in `/status` and in `/metrics`. Plain string keys still work. The key comparison no longer stops at the first match.
+- **Request size limit** (`max_body_bytes`, default 4 MiB) answered with `413` before the body is parsed.
+- Reasoning cut off by the token limit (an opening `<think>` with no closing tag) is removed from non-streamed answers, as it already was from streamed ones.
+- Tests 17 → 41.
+
+## 2026.12.006
+
+- Dependencies are installed from hash-locked files per Python version (`requirements-py39.lock` … `py313.lock`, `pip --require-hashes`): a package swapped on PyPI after the release is refused. `SENTINEL_ALLOW_UNLOCKED=1` turns the check off on purpose. Each release carries an SBOM and is audited before publishing.
+
+## 2026.12.005
+
+- The packaged unit is sandboxed: NoNewPrivileges, ProtectSystem=strict, ProtectHome, PrivateTmp, kernel/cgroup/clock protection. The gateway only reads its config, so nothing changes in behaviour.
+
+## 2026.12.004
+
+- Code, comments, messages and tests in English. Configuration keys, API fields and metric names are unchanged.
+
+## 2026.12.003
+
+- License changed from MIT to PolyForm Noncommercial 1.0.0.
+
+## 2026.12.002
+
+- Backend without streaming (`no_stream`): a streamed request gets the finished answer as one chunk; on an outage the next backend is tried.
+
+## 2026.12.001
+
+- First release: OpenAI-compatible /v1/chat/completions (including streaming) and /v1/embeddings, backend order per kind of request with fallback, temporary removal of a failing backend, priority queue with a concurrency limit, stripping of <think> and control tokens, a replacement of response_format for backends that ignore it, /health, /status, /metrics.
