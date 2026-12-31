@@ -1,0 +1,3 @@
+#!/bin/sh
+# For /usr/bin/sentinel-ai-gateway: the module is found only from the directory of the program.
+cd /opt/sentinel-ai-gateway && exec venv/bin/python3 -B -m sentinel_ai_gateway "$@"
