@@ -1,0 +1,22 @@
+[project]
+name = "sentinel-ai-gateway"
+description = "OpenAI-compatible gateway in front of several language-model backends"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.11"
+# The version has one place: the file VERSION.
+dynamic = ["version", "dependencies"]
+
+[tool.setuptools]
+packages = ["sentinel_ai_gateway"]
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+dependencies = {file = "requirements.txt"}
+
+[tool.ruff]
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501", "E402", "E701", "E702", "E731", "E741"]

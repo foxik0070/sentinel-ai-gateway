@@ -1,0 +1,26 @@
+name: audit
+
+# Once a week: known vulnerabilities in the locked dependencies. Changes nothing.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Python environment
+        run: |
+          python3 -m venv --clear "$RUNNER_TEMP/venv-audit"
+          echo "$RUNNER_TEMP/venv-audit/bin" >> "$GITHUB_PATH"
+      - name: Locked dependencies
+        run: |
+          pip install -q pip-audit
+          rc=0
+          for f in requirements-py*.lock; do
+            echo "== $f"
+            pip-audit --require-hashes --disable-pip -r "$f" || rc=1
+          done
+          exit $rc
